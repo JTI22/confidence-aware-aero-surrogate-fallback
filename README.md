@@ -1,6 +1,6 @@
 # Confidence-Aware Fallback for a Learned Aerodynamic Surrogate: A Case Study on the NACA 0012 Airfoil
 
-**Status:** core study complete (Nov 2026). Extension in progress, one locked test at a time (see "Next").
+**Status:** core study complete (Nov 2026). Extension in progress, one locked test at a time (Upgrades 1 and 2 done, see "Next").
 
 ## Question
 
@@ -8,7 +8,7 @@ Can a learned aerodynamic model know when not to be trusted, and does its uncert
 
 ## Main result
 
-In a pre-registered, blind closed-loop fault test (a slow nose-up trim runaway that held the aircraft near stall for about 60 s), the Gaussian Process (GP) alone **lost control** at about 76 s: pitch reached 180 deg and altitude drifted 62.6 m from the truth run. With the **uncertainty gate**, the aircraft stayed under control. Near stall, however, the gate behaved like a simple range rule, and the fallback lookup itself drifted 10.5 m from the truth run, just over the 10 m limit. A follow-up flight test with the range rule as its own mode confirmed this: the gate and the range rule gave almost the same flight (Result 2).
+In a pre-registered, blind closed-loop fault test (a slow nose-up trim runaway that held the aircraft near stall for about 60 s), the Gaussian Process (GP) alone **lost control** at about 76 s: pitch reached 180 deg and altitude drifted 62.6 m from the truth run. With the **uncertainty gate**, the aircraft stayed under control. Near stall, however, the gate behaved like a simple range rule, and the fallback lookup itself drifted 10.5 m from the truth run, just over the 10 m limit. A follow-up flight test with the range rule as its own mode confirmed this: the gate and the range rule gave almost the same flight (Result 2). A smooth blend of the GP and the lookup was gentler than the hard gate but did not fix this either (Result 3).
 
 ![Trim-runaway fault test](docs/screenshots/fault_B_runaway.png)
 
@@ -60,7 +60,26 @@ The same two fault tests were run with a fifth mode, the range rule: the GP is u
 
 ![Range rule test, trim runaway](docs/screenshots/range_B_runaway.png)
 
-### 3. Detector test: GP gate vs range rule, offline, blind (docs/detector_test_rules.md)
+### 3. Smooth blend in flight (docs/blend_rules.md, docs/blend_test_output.txt)
+
+Mode 5 mixes the GP and the lookup: the GP weight is 1 when the uncertainty is at or below the threshold, 0 at twice the threshold, and a straight line in between. The upper end (2 x threshold) was fixed before the run, not tuned. Same tests and same solver as before. Modes 0 to 4 were run again and matched the earlier numbers exactly.
+
+Test B (trim runaway):
+
+| Mode | Max altitude diff | Max speed diff | Max pitch | Largest abs dM/dt (N m/s) |
+|---|---|---|---|---|
+| 3 GP with gate | 10.47 m (fail) | 7.0% | 26.1 deg | 1.051 |
+| 4 Range rule | 10.45 m (fail) | 7.0% | 25.9 deg | 0.173 |
+| 5 Smooth blend | 10.36 m (fail) | 5.5% | 26.2 deg | 0.306 |
+
+- The blend did not pass a limit that the gate fails. It stayed slightly closer to the truth run (0.11 m in altitude, 1.5 points in speed). It did not drift further, which was the worry stated before the run.
+- It changed the pitching moment more gently than the gate (largest abs dM/dt 0.306 against 1.051 N m/s). The hard range rule was gentler still (0.173); the reason was not tested.
+- Test A (gust): the blend gave the same result as the gate (2.28 m altitude diff), because the gust moved the angle from 5 to 18 deg in under a second and the weight fell from 1 to 0 within 0.10 s. Test A therefore does not tell the two apart.
+- Lookup, gate, range rule and blend all fail the Test B altitude limit by about the same margin (10.36 to 10.49 m). The fallback, not the switching rule, decides the outcome near stall.
+
+![Smooth blend test, trim runaway](docs/screenshots/blend_B_runaway.png)
+
+### 4. Detector test: GP gate vs range rule, offline, blind (docs/detector_test_rules.md)
 
 GP trained on a sparse grid (32 rows); settings chosen by marginal likelihood on training rows only.
 
@@ -71,14 +90,14 @@ GP trained on a sparse grid (32 rows); settings chosen by marginal likelihood on
 
 The gate gave more coverage but was not safer. No validation point had a large error, so the threshold came from the backup rule.
 
-### 4. Closed-loop model checks
+### 5. Closed-loop model checks
 
 - Angle of attack and airspeed come from the aircraft's own velocity. Gravity uses the current attitude.
 - Trim at 30 m/s (angle 5.222 deg, thrust 2.392 N, with airframe drag CD 0.02) flew level.
 - An illustrative tail (restoring moment and damping) was added. A pitch nudge settled, so the model is stable.
 - Finding: the first GP refused itself in normal cruise, because cruise Mach (0.088) lies between the data's Mach lines. A flight GP with separate length scales for angle and Mach fixed this (docs/flight_gp_rules.md).
 
-### 5. Earlier offline and open-loop results
+### 6. Earlier offline and open-loop results
 
 - The GP beat a degree-2 polynomial on held-out data (CL error about 12 times smaller; noise setting chosen while looking at the test rows, so treat as an upper estimate).
 - On 29 near-stall points, the original gate trusted 5 points, all accurate, and refused all 10 bad ones.
@@ -90,6 +109,7 @@ The gate gave more coverage but was not safer. No validation point had a large e
 - The gate was not shown to be better than a simple range rule, offline or in flight. In flight, the range rule gave the same result (Result 2).
 - The fallback is not valid beyond its data. It holds its 15 deg values and drifted past a limit in Test B.
 - The GP uncertainty is a warning signal, not a calibrated error bar (real errors were up to about 100 times larger than claimed in an early test).
+- A smooth blend did not make Test B pass either (Result 3). Only the fallback itself can change that.
 - CD is predicted poorly outside the data. The gate is tuned on CL error only.
 
 ## Limits
@@ -98,6 +118,8 @@ The gate gave more coverage but was not safer. No validation point had a large e
 - Thresholds, tolerances, limits, aircraft numbers (5 kg, 0.15 m2 wing) and the tail model are placeholders, not from a real aircraft.
 - Each fault test was run once.
 - The fault-test script was first stopped by hand before showing any result, because the variable-step solver stalled. It was rerun once with a fixed-step solver (ode4).
+- The smooth blend result is one deterministic run. Its upper weight limit (2 x threshold) was fixed, not tuned, and its sensitivity was not tested.
+- The largest abs dM/dt of a hard switch depends on the solver step size (0.005 s in Test A, 0.01 s in Test B), so it is compared only between modes within one test.
 - The flight GP threshold has not been checked on a held-out set.
 - `score_hole.m` and `score_patch.m` computed the input scaling from all rows, including test rows (inputs only, not answers). They were not rerun, because their test sets were already used. The detector test uses training rows only.
 - The GP runs in Simulink through an extrinsic MATLAB call, so it cannot be compiled for flight hardware as it stands.
@@ -109,7 +131,7 @@ A full list of claims, counter-evidence and untested conditions is in `docs/safe
 Extension: find when an uncertainty gate beats a range rule, and what makes the fallback safe. Each step has its own locked rules.
 
 1. Range rule as its own flight mode (done, Result 2).
-2. Smooth blend between the GP and the lookup instead of a hard switch.
+2. Smooth blend between the GP and the lookup instead of a hard switch (done, Result 3).
 3. Switching back with two thresholds, and counting switches.
 4. An alarm based on uncertainty added up over time.
 5. A conformal (calibrated) threshold.
@@ -127,12 +149,13 @@ Requires MATLAB/Simulink R2025b with Aerospace Blockset.
 3. `score_detector` runs the detector test.
 4. `score_faults` runs both fault tests. It opens `aircraft_6dof_cl.slx`, whose trim script (`trim_cl.m`) runs automatically.
 5. `score_range` runs both fault tests again with the range rule added (mode 4).
+6. `score_blend` runs both fault tests again with the smooth blend added (mode 5). It needs the `M_log` To Workspace block that is already in `aircraft_6dof_cl.slx`.
 
 `train_gp.m` is an early version kept for history.
 
 ## Repository contents
 
-- `data/` - XFOIL results (`raw/`), training set, near-stall test set, detector test points.
+- `data/` - XFOIL results (`raw/`), training set, near-stall test set.
 - `scripts/` - MATLAB scripts and Simulink models.
 - `docs/` - locked test rules, aircraft assumptions, safety case, fault test output and figures.
 
